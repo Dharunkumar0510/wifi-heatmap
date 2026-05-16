@@ -1,0 +1,248 @@
+<!doctype html>
+<html>
+  <head>
+    <title>WiFi Heatmap Pro</title>
+    <script src="https://cdn.jsdelivr.net/npm/heatmap.js"></script>
+
+    <style>
+      body {
+        margin: 0;
+        font-family: "Segoe UI", sans-serif;
+        background: #f4f6f9;
+      }
+
+      .container {
+        display: grid;
+        grid-template-columns: 260px 1fr;
+        height: 100vh;
+      }
+
+      /* SIDEBAR */
+      .sidebar {
+        background: #1f2937;
+        color: white;
+        padding: 20px;
+      }
+
+      .sidebar h2 {
+        margin-bottom: 20px;
+      }
+
+      .sidebar button,
+      .sidebar select {
+        width: 100%;
+        margin-top: 10px;
+        padding: 10px;
+        border-radius: 6px;
+        border: none;
+      }
+
+      .sidebar button {
+        background: #3b82f6;
+        color: white;
+        cursor: pointer;
+      }
+
+      /* MAIN */
+      .main {
+        padding: 20px;
+        display: grid;
+        grid-template-rows: auto 1fr;
+        gap: 20px;
+      }
+
+      /* STATUS CARDS */
+      .cards {
+        display: flex;
+        gap: 15px;
+      }
+
+      .card {
+        flex: 1;
+        background: white;
+        padding: 15px;
+        border-radius: 10px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+      }
+
+      .card h3 {
+        margin: 5px 0;
+      }
+
+      /* MAP */
+      .map-container {
+        position: relative;
+        background: white;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+
+      canvas {
+        display: block;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="container">
+      <!-- SIDEBAR -->
+      <div class="sidebar">
+        <h2>📡 WiFi Heatmap</h2>
+
+        <button onclick="scanWiFi()">Scan Networks</button>
+        <select id="wifiList"></select>
+        <button onclick="selectWiFi()">Select Network</button>
+
+        <button onclick="generateHeatmap()">Generate Heatmap</button>
+        <button onclick="clearMap()">Clear Map</button>
+      </div>
+
+      <!-- MAIN -->
+      <div class="main">
+        <!-- STATUS -->
+        <div class="cards">
+          <div class="card">
+            <div>📶 RSSI</div>
+            <h3 id="rssi">-</h3>
+          </div>
+
+          <div class="card">
+            <div>👣 Steps</div>
+            <h3 id="steps">0</h3>
+          </div>
+
+          <div class="card">
+            <div>⚙ Mode</div>
+            <h3 id="mode">IDLE</h3>
+          </div>
+        </div>
+
+        <!-- MAP -->
+        <div class="map-container" id="mapContainer">
+          <canvas id="canvas" width="900" height="600"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      let points = [];
+      let corners = [];
+      let heatmap = null;
+      let lastX = null,
+        lastY = null;
+
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+
+      // -------- WIFI SCAN --------
+      async function scanWiFi() {
+        let res = await fetch("http://192.168.4.1/scan");
+        let data = await res.json();
+
+        let dropdown = document.getElementById("wifiList");
+        dropdown.innerHTML = "";
+        data.forEach((ssid) => {
+          let opt = document.createElement("option");
+          opt.value = ssid;
+          opt.text = ssid;
+          dropdown.appendChild(opt);
+        });
+      }
+
+      // -------- SELECT WIFI --------
+      async function selectWiFi() {
+        let ssid = document.getElementById("wifiList").value;
+        await fetch(`http://192.168.4.1/select?ssid=${ssid}`);
+        alert("Selected: " + ssid);
+      }
+
+      // -------- FETCH DATA --------
+      setInterval(fetchData, 300);
+
+      async function fetchData() {
+        try {
+          let res = await fetch("http://192.168.4.1/data");
+          let d = await res.json();
+
+          document.getElementById("rssi").innerText = d.rssi + " dBm";
+          document.getElementById("steps").innerText = d.steps;
+          document.getElementById("mode").innerText = d.mode;
+
+          let px = d.x * 40 + 450;
+          let py = d.y * 40 + 300;
+
+          // noise filter
+          if (lastX !== null) {
+            let dist = Math.sqrt((px - lastX) ** 2 + (py - lastY) ** 2);
+            if (dist < 2 || dist > 25) return;
+          }
+
+          lastX = px;
+          lastY = py;
+
+          points.push({ x: px, y: py, value: Math.abs(d.rssi) });
+
+          corners = d.corners.map((c) => ({
+            x: c.x * 40 + 450,
+            y: c.y * 40 + 300,
+          }));
+
+          draw();
+        } catch (e) {}
+      }
+
+      // -------- DRAW --------
+      function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // path
+        ctx.beginPath();
+        points.forEach((p, i) => {
+          if (i === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        });
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // boundary
+        if (corners.length > 2) {
+          ctx.beginPath();
+          corners.forEach((c, i) => {
+            if (i === 0) ctx.moveTo(c.x, c.y);
+            else ctx.lineTo(c.x, c.y);
+          });
+          ctx.closePath();
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
+
+      // -------- HEATMAP --------
+      function generateHeatmap() {
+        if (heatmap) {
+          heatmap.setData({ data: [] });
+        }
+
+        heatmap = h337.create({
+          container: document.getElementById("mapContainer"),
+          radius: 35,
+          maxOpacity: 0.6,
+        });
+
+        heatmap.setData({
+          max: 100,
+          data: points,
+        });
+      }
+
+      // -------- CLEAR --------
+      function clearMap() {
+        points = [];
+        corners = [];
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+    </script>
+  </body>
+</html>

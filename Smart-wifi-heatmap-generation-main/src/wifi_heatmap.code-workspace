@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "../../../../wifi_heatmap"
+		},
+		{
+			"name": "wifi_heatmap",
+			"path": ".."
+		}
+	],
+	"settings": {
+		"git.ignoreLimitWarning": true
+	}
+}
